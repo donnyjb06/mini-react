@@ -3,6 +3,7 @@ import type { SetState, StateUpdate, QueuedUpdate } from "./types/state";
 const hookState: unknown[] = [];
 let hookIndex: number = 0;
 const hookQueues: unknown[][] = [];
+let isRenderScheduled: boolean = false;
 
 const useState = <T>(initialValue: T): [T, SetState<T>] => {
   const stateIndex = hookIndex;
@@ -24,7 +25,14 @@ const useState = <T>(initialValue: T): [T, SetState<T>] => {
     const queuedUpdates = hookQueues[stateIndex] as QueuedUpdate<T>[];
     queuedUpdates.push(queuedUpdate);
 
-    render();
+    if (!isRenderScheduled) {
+      isRenderScheduled = true;
+
+      setTimeout(() => {
+        render();
+        isRenderScheduled = false;
+      }, 0);
+    }
   };
   hookIndex++;
 
@@ -61,8 +69,6 @@ const render = (): {
   toggleIsOpen: () => void;
   incrementTwice: () => void;
 } => {
-  console.log("render is running");
-  hookIndex = 0;
   for (let i = 0; i < hookQueues.length; i++) {
     const queuedUpdates = hookQueues[i] as QueuedUpdate<unknown>[];
     if (!queuedUpdates || queuedUpdates.length < 1) {
@@ -76,8 +82,10 @@ const render = (): {
     hookState[i] = stateAccumulator;
     hookQueues[i] = [];
   }
+  hookIndex = 0;
   return App();
 };
 
 const appActions = render();
 appActions.incrementTwice();
+appActions.toggleIsOpen();
