@@ -1,8 +1,47 @@
-import type { SetState, StateUpdate, QueuedUpdate } from "./types/state";
+import type {
+  SetState,
+  StateUpdate,
+  QueuedUpdate,
+  CallbackTypes,
+  Effect,
+} from "./types/state";
 
 const hookState: unknown[] = [];
 let hookIndex: number = 0;
 const hookQueues: unknown[][] = [];
+let isRenderScheduled: boolean = false;
+let effectIndex: number = 0;
+const effectDeps: (unknown[] | undefined)[] = [];
+let pendingEffects: (() => void)[] = [];
+
+const useEffect: Effect = (callback: () => void, deps?: unknown[]) => {
+  const currentIndex = effectIndex;
+  const prevDeps = effectDeps[currentIndex];
+  const isDepsUndefined = deps === undefined;
+  const isFirstRender = deps !== undefined && prevDeps === undefined;
+
+  effectDeps[currentIndex] = isDepsUndefined ? undefined : deps;
+  effectIndex++;
+
+  if (isDepsUndefined || isFirstRender) {
+    pendingEffects.push(callback);
+    return;
+  }
+
+  if (prevDeps === undefined) return;
+
+  if (prevDeps.length !== deps.length) {
+    pendingEffects.push(callback);
+    return;
+  }
+
+  for (let i = 0; i < deps.length; i++) {
+    if (deps[i] !== prevDeps[i]) {
+      pendingEffects.push(callback);
+      return;
+    }
+  }
+};
 
 const useState = <T>(initialValue: T): [T, SetState<T>] => {
   const stateIndex = hookIndex;
@@ -24,45 +63,73 @@ const useState = <T>(initialValue: T): [T, SetState<T>] => {
     const queuedUpdates = hookQueues[stateIndex] as QueuedUpdate<T>[];
     queuedUpdates.push(queuedUpdate);
 
-    render();
+    if (!isRenderScheduled) {
+      isRenderScheduled = true;
+
+      setTimeout(() => {
+        render();
+        isRenderScheduled = false;
+      }, 0);
+    }
   };
   hookIndex++;
 
   return [hookState[stateIndex] as T, setState] as const;
 };
 
-const App = (): {
-  increment: () => void;
-  toggleIsOpen: () => void;
-  incrementTwice: () => void;
-} => {
+const App = (): CallbackTypes => {
   const [count, setCount] = useState<number>(0);
   const [isOpen, setIsOpen] = useState<boolean>(false);
-  console.log(count, isOpen);
 
   const increment = () => {
     setCount((prev) => prev + 1);
   };
 
-  const incrementTwice = () => {
+  const incrementTwiceAndLog = () => {
+    console.log("CALLBACK BEFORE:", count);
+
     setCount((prev) => prev + 1);
     setCount((prev) => prev + 1);
+
+    console.log("CALLBACK AFTER:", count);
   };
+
+  // useEffect(() => {
+  //   console.log("effect: undefined deps");
+  // });
+
+  // useEffect(() => {
+  //   console.log("effect: empty deps");
+  // }, []);
+  useEffect(() => {
+    console.log("effect: count changed", count);
+  }, [count]);
 
   const toggleIsOpen = () => {
     setIsOpen((prev) => !prev);
+    console.log("isopen has changed");
   };
 
-  return { increment, toggleIsOpen, incrementTwice };
+  const incrementToggleIncrementAndLog = () => {
+    console.log("before:", count, isOpen);
+    setCount((prev) => prev + 1);
+    setIsOpen((prev) => !prev);
+    setCount((prev) => prev + 1);
+    console.log("after:", count, isOpen);
+  };
+
+  return {
+    increment,
+    toggleIsOpen,
+    incrementTwiceAndLog,
+    incrementToggleIncrementAndLog,
+  };
 };
 
-const render = (): {
-  increment: () => void;
-  toggleIsOpen: () => void;
-  incrementTwice: () => void;
-} => {
-  console.log("render is running");
-  hookIndex = 0;
+const render = (): CallbackTypes => {
+  if (hookQueues.length > 0) {
+    console.log("COMMIT QUEUE STARTED");
+  }
   for (let i = 0; i < hookQueues.length; i++) {
     const queuedUpdates = hookQueues[i] as QueuedUpdate<unknown>[];
     if (!queuedUpdates || queuedUpdates.length < 1) {
@@ -76,8 +143,24 @@ const render = (): {
     hookState[i] = stateAccumulator;
     hookQueues[i] = [];
   }
-  return App();
+  if (isRenderScheduled) {
+    console.log("COMMIT QUEUE FINISHED");
+  }
+
+  hookIndex = 0;
+  effectIndex = 0;
+
+  const actions = App();
+
+  for (const effect of pendingEffects) {
+    effect();
+  }
+
+  pendingEffects = [];
+
+  return actions;
 };
 
 const appActions = render();
-appActions.incrementTwice();
+appActions.increment();
+appActions.toggleIsOpen();
